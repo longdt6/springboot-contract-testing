@@ -1,0 +1,111 @@
+{
+  "consumer": {
+    "name": "order-service"
+  },
+  "interactions": [
+    {
+      "description": "a request from order-service for existing product SKU-100",
+      "providerStates": [
+        {
+          "name": "product SKU-100 exists in inventory"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/api/inventory/SKU-100"
+      },
+      "response": {
+        "body": {
+          "availableQuantity": 42,
+          "sku": "SKU-100",
+          "unitPrice": 149.99
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.availableQuantity": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.sku": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.unitPrice": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "decimal"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "a request from order-service for missing product SKU-404",
+      "providerStates": [
+        {
+          "name": "product SKU-404 does not exist"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/api/inventory/SKU-404"
+      },
+      "response": {
+        "body": {
+          "code": "PRODUCT_NOT_FOUND",
+          "message": "Inventory item not found for SKU: SKU-404"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.code": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      }
+    }
+  ],
+  "metadata": {
+    "pact-jvm": {
+      "version": "4.6.16"
+    },
+    "pactSpecification": {
+      "version": "3.0.0"
+    }
+  },
+  "provider": {
+    "name": "inventory-service"
+  }
+}

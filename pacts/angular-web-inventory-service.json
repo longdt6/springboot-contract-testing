@@ -1,0 +1,88 @@
+{
+  "consumer": {
+    "name": "angular-web"
+  },
+  "interactions": [
+    {
+      "description": "a product card request from angular-web via Kong Gateway",
+      "providerStates": [
+        {
+          "name": "product SKU-100 exists in inventory"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Accept": "application/json",
+          "X-Consumer-Id": "angular-web"
+        },
+        "method": "GET",
+        "path": "/api/inventory/SKU-100"
+      },
+      "response": {
+        "body": {
+          "currency": "USD",
+          "displayName": "Mechanical Keyboard Pro",
+          "sku": "SKU-100",
+          "unitPrice": 149.99
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.currency": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.displayName": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.sku": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.unitPrice": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "decimal"
+                }
+              ]
+            }
+          },
+          "header": {},
+          "status": {}
+        },
+        "status": 200
+      }
+    }
+  ],
+  "metadata": {
+    "pact-js": {
+      "version": "13.2.0"
+    },
+    "pactRust": {
+      "ffi": "0.4.22",
+      "models": "1.2.3"
+    },
+    "pactSpecification": {
+      "version": "3.0.0"
+    }
+  },
+  "provider": {
+    "name": "inventory-service"
+  }
+}

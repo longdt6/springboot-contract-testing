@@ -1,0 +1,13 @@
+# Maven
+target/
+*.log
+
+# Node / Angular Consumer
+angular-consumer/node_modules/
+angular-consumer/logs/
+
+# IDEs & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store

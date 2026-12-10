@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.4.3</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.demo.contract</groupId>
+    <artifactId>springboot-contract-testing</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+
+    <name>Spring Boot Contract Testing Demo (Pact)</name>
+    <description>Polyglot Consumer-Driven Contract Testing Demo for Spring Boot Microservices (REST + Spring Kafka + Angular/TS + Kong Header)</description>
+
+    <!--
+        Topological build order so a single `mvn test` runs the entire local contract flow:
+        1. notification-service (Kafka Message Consumer) -> generates pacts/notification-service-order-service.json
+        2. order-service        (HTTP Consumer + Kafka Message Provider)
+                                                         -> generates pacts/order-service-inventory-service.json
+                                                         -> verifies  pacts/notification-service-order-service.json
+        3. inventory-service    (HTTP Provider)          -> verifies  pacts/order-service-inventory-service.json
+                                                         -> verifies  pacts/angular-web-inventory-service.json (Polyglot!)
+    -->
+    <modules>
+        <module>notification-service</module>
+        <module>order-service</module>
+        <module>inventory-service</module>
+    </modules>
+
+    <properties>
+        <java.version>21</java.version>
+        <pact.version>4.6.16</pact.version>
+        <pact.rootDir>${maven.multiModuleProjectDirectory}/pacts</pact.rootDir>
+        <pactbroker.url/>
+        <pact.verifier.publishResults>false</pact.verifier.publishResults>
+        <pact.provider.version>${project.version}</pact.provider.version>
+        <pact.provider.branch>main</pact.provider.branch>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>au.com.dius.pact.consumer</groupId>
+                <artifactId>junit5</artifactId>
+                <version>${pact.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>au.com.dius.pact.provider</groupId>
+                <artifactId>junit5</artifactId>
+                <version>${pact.version}</version>
+                <scope>test</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <configuration>
+                        <useIncrementalCompilation>false</useIncrementalCompilation>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <configuration>
+                        <systemPropertyVariables>
+                            <pact.rootDir>${pact.rootDir}</pact.rootDir>
+                            <pactbroker.url>${pactbroker.url}</pactbroker.url>
+                            <pact.verifier.publishResults>${pact.verifier.publishResults}</pact.verifier.publishResults>
+                            <pact.provider.version>${pact.provider.version}</pact.provider.version>
+                            <pact.provider.branch>${pact.provider.branch}</pact.provider.branch>
+                            <pact_do_not_track>true</pact_do_not_track>
+                        </systemPropertyVariables>
+                    </configuration>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+
+    <profiles>
+        <!--
+            Optional profile for verifying against local Docker Pact Broker UI (docker compose up -d):
+            mvn test -Ppact-broker
+        -->
+        <profile>
+            <id>pact-broker</id>
+            <properties>
+                <pactbroker.url>http://localhost:9292</pactbroker.url>
+                <pact.verifier.publishResults>true</pact.verifier.publishResults>
+            </properties>
+        </profile>
+    </profiles>
+</project>

@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pact-broker-postgres
+    environment:
+      POSTGRES_USER: pactbroker
+      POSTGRES_PASSWORD: pactbroker_password
+      POSTGRES_DB: pactbroker
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pactbroker -d pactbroker"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pact-broker-pgdata:/var/lib/postgresql/data
+
+  pact-broker:
+    image: pactfoundation/pact-broker:latest
+    container_name: pact-broker
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9292:9292"
+    environment:
+      PACT_BROKER_PORT: "9292"
+      PACT_BROKER_DATABASE_URL: "postgres://pactbroker:pactbroker_password@postgres/pactbroker"
+      PACT_BROKER_LOG_LEVEL: "INFO"
+      PACT_BROKER_SQL_LOG_LEVEL: "WARN"
+      # Allow demoing locally without auth; for Non-Prod/Enterprise see docs/pact-broker-deployment-guide.md
+      PACT_BROKER_ALLOW_PUBLIC_READ: "true"
+
+volumes:
+  pact-broker-pgdata:
