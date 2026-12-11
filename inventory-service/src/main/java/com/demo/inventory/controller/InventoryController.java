@@ -1,11 +1,9 @@
 package com.demo.inventory.controller;
 
-import com.demo.inventory.model.ErrorResponse;
+import com.demo.inventory.model.InventoryItem;
 import com.demo.inventory.service.InventoryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -27,9 +25,10 @@ public class InventoryController {
     /**
      * Exposes inventory details for both internal microservices (e.g. order-service)
      * and external clients routed through Kong API Gateway (which injects X-Consumer-Id).
+     * 404 Not Found is mapped centrally by {@link com.demo.inventory.exception.GlobalExceptionHandler}.
      */
     @GetMapping("/{sku}")
-    public ResponseEntity<?> getInventory(
+    public InventoryItem getInventory(
             @PathVariable String sku,
             @RequestHeader(value = "X-Consumer-Id", required = false) String kongConsumerId
     ) {
@@ -37,9 +36,6 @@ public class InventoryController {
             log.info("Inventory lookup for sku={} routed via Kong consumer={}", sku, kongConsumerId);
         }
 
-        return inventoryService.findBySku(sku)
-                .<ResponseEntity<?>>map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
-                        .body(new ErrorResponse("PRODUCT_NOT_FOUND", "Inventory item not found for SKU: " + sku)));
+        return inventoryService.getBySku(sku);
     }
 }

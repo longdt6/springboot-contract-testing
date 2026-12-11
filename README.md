@@ -1,7 +1,8 @@
 # Spring Boot Polyglot Contract Testing Demo (Pact)
 
-Bản demo hoàn chỉnh về **Consumer-Driven Contract Testing (CDCT)** với **Pact**, thiết kế cho hệ thống microservices đa ngôn ngữ:
-- **REST API (Spring Boot ↔ Spring Boot)**: `order-service` (`RestClient`) gọi `inventory-service`.
+Bản demo hoàn chỉnh về **Consumer-Driven Contract Testing (CDCT)** với **Pact**, thiết kế cho hệ thống microservices đa ngôn ngữ chuẩn production:
+- **Production-style `inventory-service` (Spring Boot 3.4.5, Java 21)**: kết nối **PostgreSQL** (Spring Data JPA + Flyway), **Redis Cache** (`RedisCacheManager` + `@Cacheable`), **External Pricing HTTP API** (`RestClient` + timeout), và **`GlobalExceptionHandler`** (`@RestControllerAdvice`) — nhưng **Pact Provider Test chỉ cần `@WebMvcTest` + `Spring6MockMvcTestTarget` (~1 giây, 0 Docker/Testcontainers)**!
+- **REST API (Spring Boot ↔ Spring Boot)**: `order-service` (`RestClient`) gọi `inventory-service` (cả 200 OK và 404 Not Found).
 - **Event-Driven Messaging (Spring Kafka)**: `order-service` (`KafkaTemplate`) phát `OrderCreatedEvent` sang `notification-service` (`@KafkaListener`) — **chạy test hoàn toàn không cần Kafka broker**.
 - **Polyglot Consumer chạy thật (Angular / TypeScript + Kong Header)**: `angular-consumer` dùng `@pact-foundation/pact` + Jest gửi header `X-Consumer-Id` (mô phỏng Kong Gateway), sinh Pact JSON chuẩn mở và được Spring Boot `inventory-service` tự động verify.
 - **2 chế độ chạy**: mặc định chạy local siêu nhanh qua thư mục `pacts/` (không cần Docker), kèm sẵn `docker-compose.yml` cho **Pact Broker UI** & `can-i-deploy`.
@@ -18,9 +19,9 @@ flowchart LR
         Angular["angular-consumer<br/>(Pact JS + Jest)<br/>Header: X-Consumer-Id (Kong)"]
     end
 
-    subgraph Spring["Spring Boot 3.4 Microservices (Java 21 + Maven)"]
+    subgraph Spring["Spring Boot 3.4.5 Microservices (Java 21 + Maven)"]
         Order["order-service<br/>HTTP Consumer + Kafka Producer"]
-        Inventory["inventory-service<br/>HTTP Provider"]
+        Inventory["inventory-service<br/>HTTP Provider<br/>(Postgres + Redis + Pricing API)<br/>Verify bằng @WebMvcTest (~1s)"]
         Notif["notification-service<br/>Kafka Consumer (@KafkaListener)"]
     end
 

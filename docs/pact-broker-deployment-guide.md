@@ -102,3 +102,32 @@ Thay vào đó, áp dụng **Expand-Contract Pattern (3 bước zero-downtime)**
    - Với Mobile App (user nâng cấp chậm), Pact Broker theo dõi chính xác **tất cả version Mobile đang active** cho đến khi không còn version nào đòi `availableQuantity`.
 3. **Bước 3 — Contract (Thu gọn):**
    - Khi trên Pact Broker không còn Consumer đang chạy nào phụ thuộc vào `availableQuantity`, `inventory-service` xóa field cũ -> chạy Pact verify **PASS** -> Deploy sạch sẽ!
+
+---
+
+## 5. Q&A Thực Tế Khi Áp Dụng Vào Spring Boot Microservices
+
+### 5.1. Tại sao Spring `@RestController` KHÔNG push API doc (Swagger/OpenAPI) lên Pact Broker OSS?
+
+Đây là khác biệt cốt lõi giữa **Consumer-Driven Contract Testing (Pact OSS)** và **Bi-Directional Contract Testing (PactFlow)**:
+
+| Khía cạnh | Consumer-Driven (Pact OSS — dùng trong Demo) | Bi-Directional (PactFlow — bản trả phí) |
+|---|---|---|
+| **Ai push Contract?** | **Consumer** (`order-service`, `angular-web`, Mobile) sinh Pact JSON và push lên Broker | Cả 2 bên: Consumer push Pact JSON; Provider push **OpenAPI/Swagger (`openapi.json`)** sinh từ `springdoc-openapi` |
+| **Spring Provider gửi gì lên Broker?** | **Kết quả verify (`PASS`/`FAIL`)** sau khi chạy test gọi thật vào `InventoryController` | File `openapi.json` + kết quả functional test nội bộ |
+| **Độ tin cậy** | **Rất cao** — kiểm chứng trực tiếp code thật của Controller, DTO, ExceptionHandler | Phụ thuộc việc OpenAPI spec có khớp 100% với implementation hay không |
+
+---
+
+### 5.2. Service thật có PostgreSQL, Redis, External HTTP API — Pact Provider Test có phải dựng full Spring Context & Testcontainers không?
+
+**KHÔNG cần!** (Và theo best practice là **không nên** dựng DB/Redis/External HTTP cho Contract Test.)
+
+Trong bản demo này, `inventory-service` có đầy đủ **PostgreSQL (JPA + Flyway)**, **Redis Cache (`RedisCacheManager`)**, và **External Pricing HTTP API (`RestClient`)** giống production, nhưng `AbstractInventoryProviderPactTest` chỉ dùng **`@WebMvcTest(controllers = InventoryController.class)` + `Spring6MockMvcTestTarget` + `@MockitoBean InventoryService`**:
+
+| Loại Test | Cách dựng trong Spring Boot | Mục tiêu kiểm chứng | Tốc độ & Hạ tầng |
+|---|---|---|---|
+| **Component Testing** *(VD: `springboot-compoent-testing-demo`)* | `@SpringBootTest(RANDOM_PORT)` + **Testcontainers** (PostgreSQL + Redis) + **WireMock** | Kiểm chứng **wiring nội bộ** của 1 service (SQL/Flyway, Redis cache hit/evict, HTTP timeout/retry) | Chậm hơn, cần Docker |
+| **Contract Testing (Pact Provider)** *(repo này)* | **`@WebMvcTest`** + **`Spring6MockMvcTestTarget`** + **`@MockitoBean`** theo `@State` | Kiểm chứng **bề mặt API Contract** (URL, HTTP method, Kong headers, status code, JSON schema, `@RestControllerAdvice`) với mọi Consumer | **~1 giây, 0 Docker / 0 Testcontainers** |
+
+> **Mẹo cấu hình Spring Boot để `@WebMvcTest` không kéo theo Redis/DB:** Luôn đặt `@EnableCaching` và `@EnableConfigurationProperties` trên các `@Configuration` class riêng (như `RedisCacheConfig`, `RestClientConfig`) thay vì gắn trực tiếp lên `@SpringBootApplication`. Khi đó `@WebMvcTest(InventoryController.class)` chỉ nạp đúng tầng Web MVC + `GlobalExceptionHandler` mà không đòi hỏi `DataSource` hay `RedisConnectionFactory`.
