@@ -1,13 +1,13 @@
-# Spring Boot Polyglot Contract Testing Demo (Pact)
+# Spring Boot Polyglot Contract Testing Demo (Pact + Pact Broker)
 
-Bản demo hoàn chỉnh về **Consumer-Driven Contract Testing (CDCT)** với **Pact**, thiết kế cho hệ thống microservices đa ngôn ngữ chuẩn production:
-- **Production-style `inventory-service` (Spring Boot 3.4.5, Java 21)**: kết nối **PostgreSQL** (Spring Data JPA + Flyway), **Redis Cache** (`RedisCacheManager` + `@Cacheable`), **External Pricing HTTP API** (`RestClient` + timeout), và **`GlobalExceptionHandler`** (`@RestControllerAdvice`) — nhưng **Pact Provider Test chỉ cần `@WebMvcTest` + `Spring6MockMvcTestTarget` (~1 giây, 0 Docker/Testcontainers)**!
-- **REST API (Spring Boot ↔ Spring Boot)**: `order-service` (`RestClient`) gọi `inventory-service` (cả 200 OK và 404 Not Found).
+Bản demo hoàn chỉnh về **Consumer-Driven Contract Testing (CDCT)** với **Pact & Pact Broker**, thiết kế cho hệ thống microservices đa ngôn ngữ chuẩn production:
+- **Production-style `inventory-service` (Spring Boot 3.4.5, Java 21)**: kết nối **PostgreSQL** (Spring Data JPA + Flyway), **Redis Cache** (`RedisCacheManager` + `@Cacheable`), **External Pricing HTTP API** (`RestClient` + timeout), và **`GlobalExceptionHandler`** (`@RestControllerAdvice`) — nhưng **Pact Provider Test chỉ dùng `@WebMvcTest` + `Spring6MockMvcTestTarget` (~1 giây, không cần dựng DB/Redis/Testcontainers)**!
+- **REST API (Spring Boot ↔ Spring Boot)**: `order-service` (`RestClient`) gọi `inventory-service` (cả `200 OK` và `404 Not Found`).
 - **Event-Driven Messaging (Spring Kafka)**: `order-service` (`KafkaTemplate`) phát `OrderCreatedEvent` sang `notification-service` (`@KafkaListener`) — **chạy test hoàn toàn không cần Kafka broker**.
-- **Polyglot Consumer chạy thật (Angular / TypeScript + Kong Header)**: `angular-consumer` dùng `@pact-foundation/pact` + Jest gửi header `X-Consumer-Id` (mô phỏng Kong Gateway), sinh Pact JSON chuẩn mở và được Spring Boot `inventory-service` tự động verify.
-- **2 chế độ chạy**: mặc định chạy local siêu nhanh qua thư mục `pacts/` (không cần Docker), kèm sẵn `docker-compose.yml` cho **Pact Broker UI** & `can-i-deploy`.
+- **Polyglot Consumer chạy thật (Angular / TypeScript + Kong Header)**: `angular-consumer` dùng `@pact-foundation/pact` + Jest gửi header `X-Consumer-Id` (mô phỏng Kong Gateway), publish Pact JSON lên Pact Broker và được Spring Boot `inventory-service` tự động verify.
+- **Pact Broker Web UI & CI/CD Gate**: Chạy trực tiếp với **Pact Broker OSS** (`http://localhost:9292`) trên Docker, hiển thị Network Graph, Verification Matrix xanh/đỏ theo thời gian thực và chặn deploy bằng `can-i-deploy`.
 
-> **Tài liệu kiến trúc & vận hành Non-Prod/Enterprise** (so sánh Pact Broker OSS vs PactFlow, mô hình 1 Pact Broker đa môi trường, Kong Gateway patterns, Expand-Contract pattern): xem [docs/pact-broker-deployment-guide.md](docs/pact-broker-deployment-guide.md).
+> **Tài liệu kiến trúc & vận hành Non-Prod/Enterprise** (so sánh Pact Broker OSS vs PactFlow, mô hình 1 Pact Broker đa môi trường trên AWS/EKS, Kong Gateway patterns, Expand-Contract pattern, `@WebMvcTest` vs Component Testing): xem [docs/pact-broker-deployment-guide.md](docs/pact-broker-deployment-guide.md).
 
 ---
 
@@ -25,16 +25,16 @@ flowchart LR
         Notif["notification-service<br/>Kafka Consumer (@KafkaListener)"]
     end
 
-    subgraph Contracts["Contract Store"]
-        Pacts[("pacts/*.json<br/>(hoặc Pact Broker UI)")]
+    subgraph Broker["Pact Broker OSS (Docker :9292)"]
+        PactBroker[("Pact Broker + PostgreSQL<br/>Network Graph / Matrix / can-i-deploy")]
     end
 
-    Angular -. "npm test<br/>(dùng displayName, currency)" .-> Pacts
-    Order -. "mvn test<br/>(dùng sku, availableQuantity)" .-> Pacts
-    Notif -. "mvn test<br/>(OrderCreatedEvent)" .-> Pacts
+    Angular -. "1. Publish Pact JSON<br/>(displayName, currency)" .-> PactBroker
+    Order -. "1. Publish HTTP Pact JSON<br/>(sku, availableQuantity)" .-> PactBroker
+    Notif -. "1. Publish Message Pact JSON<br/>(OrderCreatedEvent)" .-> PactBroker
 
-    Pacts -. "Verify cả Java & Angular!" .-> Inventory
-    Pacts -. "Verify Kafka Event!" .-> Order
+    PactBroker -. "2. Verify & publish result<br/>(Java + Angular!)" .-> Inventory
+    PactBroker -. "2. Verify & publish result<br/>(Kafka Event!)" .-> Order
 
     Order == "GET /api/inventory/{sku}" ==> Inventory
     Order == "Kafka topic: order.created" ==> Notif
@@ -42,126 +42,95 @@ flowchart LR
 ```
 
 ### Yêu cầu môi trường
+- **Docker** (Docker Desktop / OrbStack / Colima) — để chạy Pact Broker OSS + PostgreSQL
 - **Java 21** & **Maven 3.9+**
 - **Node.js 20+** & **npm** (cho `angular-consumer`)
-- **Docker** (chỉ cần khi demo phần mở rộng Pact Broker UI)
 
 ---
 
-## Phần 1: Chạy Toàn Bộ Luồng Xanh (Green Flow)
-
-Chạy 1 lệnh duy nhất để sinh toàn bộ Pact JSON (từ Angular/TS, `notification-service`, `order-service`) và chạy Provider Verification trên Spring Boot:
+## Phần 1: Khởi Động Pact Broker & Chạy Luồng Xanh (Green Flow)
 
 ```bash
-./scripts/run-all-local.sh
+# 1. Bật Pact Broker UI (http://localhost:9292) + PostgreSQL
+docker compose up -d
+
+# 2. Chạy trọn luồng: Consumer tests -> Publish lên Pact Broker -> Provider verify -> record-deployment -> can-i-deploy
+./scripts/run-demo.sh
 ```
 
-Hoặc chạy tay từng bước khi thuyết trình để người xem thấy rõ từng giai đoạn:
+Mở trình duyệt tại **`http://localhost:9292`** để xem:
+- **Network Graph**: sơ đồ quan hệ `angular-web → inventory-service`, `order-service → inventory-service`, `notification-service → order-service`.
+- **Verification Matrix**: toàn bộ ô đều chuyển **XANH** (`1.0.0` deployed trên `uat`).
+- **Kết quả `can-i-deploy`**: `Computer says yes`.
 
-```bash
-# 1. Consumer ngoài Java (Angular/TypeScript) sinh Pact JSON
-cd angular-consumer
-npm install
-npm test
-# -> Sinh ra: pacts/angular-web-inventory-service.json
-
-# 2. Quay lại root, chạy toàn bộ 3 Spring Boot modules
-cd ..
-mvn test
-# Thứ tự Maven tự động chạy:
-#   (a) notification-service -> sinh pacts/notification-service-order-service.json
-#   (b) order-service        -> sinh pacts/order-service-inventory-service.json
-#                            -> verify notification-service-order-service.json (không cần Kafka!)
-#   (c) inventory-service    -> verify CẢ order-service (200 & 404) LẪN angular-web (Kong header)!
-```
-
-Sau khi chạy xong, mở thử 3 file trong thư mục `pacts/` để minh họa **Pact JSON là chuẩn mở độc lập ngôn ngữ**:
-- `pacts/angular-web-inventory-service.json` (do TypeScript/Pact JS sinh ra)
-- `pacts/order-service-inventory-service.json` (do Java/Pact JVM sinh ra)
-- `pacts/notification-service-order-service.json` (contract cho Kafka event)
+> Kết nối PostgreSQL của Pact Broker từ máy ngoài (DBeaver/TablePlus/psql nếu cần xem bảng): `localhost:5433`, DB `pactbroker`, user `pactbroker`, password `pactbroker_password`.
 
 ---
 
-## Phần 2: 3 Kịch Bản Demo Breaking Change (Điểm Ăn Tiền)
+## Phần 2: 3 Kịch Bản Demo Breaking Change (Cập Nhật Đỏ Trực Tiếp Trên Pact Broker UI!)
+
+Sau khi chạy Phần 1 (các contract đã nằm trên Pact Broker), bạn có thể chạy từng kịch bản phá vỡ hợp đồng dưới đây. Mỗi lần chạy, kết quả FAIL sẽ **tự động publish lên Pact Broker UI**!
 
 ### Kịch bản 1 — Phá vỡ REST API Contract (Spring ↔ Spring)
 > **Tình huống:** Dev của `inventory-service` refactor đổi tên field `availableQuantity` thành `stockCount`.
 
-1. Mở `inventory-service/src/main/java/com/demo/inventory/model/InventoryItem.java` và đổi `availableQuantity` thành `stockCount`:
+1. Mở `inventory-service/src/main/java/com/demo/inventory/model/InventoryItem.java` và thêm `@com.fasterxml.jackson.annotation.JsonProperty("stockCount")` lên `availableQuantity`:
    ```java
-   public record InventoryItem(
-           String sku,
-           String displayName,
-           int stockCount, // <-- Đổi từ availableQuantity -> stockCount
-           BigDecimal unitPrice,
-           String currency
-   ) {}
+   @com.fasterxml.jackson.annotation.JsonProperty("stockCount")
+   int availableQuantity,
    ```
-2. Chỉ chạy test riêng của `inventory-service` (không cần bật `order-service` hay database):
+2. Chạy verify riêng `inventory-service` (với version mới `1.1.0` để thấy rõ trên Matrix):
    ```bash
-   mvn -pl inventory-service clean test
+   mvn -pl inventory-service clean test -Dpact.provider.version=1.1.0
    ```
-3. **Kết quả:** Build **FAIL ngay lập tức**! Output chỉ rõ:
-   - Contract của `angular-web`: **PASSED** (vì Angular không dùng `availableQuantity`).
-   - Contract của `order-service`: **FAILED** — `Expected availableQuantity=42 (Integer) but was missing`.
-4. Hoàn tác lại về `availableQuantity`.
+3. **Kết quả:**
+   - Build **FAIL ngay trong ~1 giây** (không cần bật `order-service`, Postgres hay Redis!).
+   - `angular-web`: **PASSED** (không dùng `availableQuantity`).
+   - `order-service`: **FAILED** — `Actual map is missing the following keys: availableQuantity`.
+   - Mở `http://localhost:9292` → thấy Matrix của `inventory-service:1.1.0` báo **ĐỎ** với `order-service`, và chạy `can-i-deploy --pacticipant inventory-service --version 1.1.0 --to-environment uat` sẽ **CHẶN DEPLOY (`Computer says no`)**!
+4. Xóa annotation để khôi phục.
 
 ---
 
 ### Kịch bản 2 — Phá vỡ Messaging / Kafka Contract (Không cần bật Kafka!)
-> **Tình huống:** Dev của `order-service` đổi tên field `customerEmail` trong `OrderCreatedEvent` thành `buyerEmail` (hoặc xóa đi).
+> **Tình huống:** Dev của `order-service` đổi tên field `customerEmail` trong `OrderCreatedEvent` thành `buyerEmail`.
 
-1. Mở `order-service/src/main/java/com/demo/order/event/OrderCreatedEvent.java` và đổi `customerEmail` thành `buyerEmail` (cập nhật lời gọi nếu cần, hoặc đổi tên JSON property bằng `@JsonProperty("buyerEmail")`).
-   Cách nhanh nhất khi live demo — thêm annotation trên `customerEmail`:
+1. Mở `order-service/src/main/java/com/demo/order/event/OrderCreatedEvent.java` và thêm annotation lên `customerEmail`:
    ```java
    @com.fasterxml.jackson.annotation.JsonProperty("buyerEmail")
    String customerEmail,
    ```
-2. Chạy test riêng của `order-service`:
+2. Chạy verify riêng `order-service`:
    ```bash
-   mvn -pl order-service clean test
+   mvn -pl order-service -Dtest=OrderEventProviderPactTest clean test -Dpact.provider.version=1.1.0
    ```
-3. **Kết quả:** `OrderEventProviderPactTest` **FAIL trong vài giây** — báo rõ `notification-service` đang mong đợi field `customerEmail` trong Kafka event `an order created event`.
-4. Xóa `@JsonProperty("buyerEmail")` để khôi phục.
+3. **Kết quả:** `OrderEventProviderPactTest` **FAIL trong ~2 giây** — báo rõ `notification-service` đang cần field `customerEmail` trên Kafka event `an order created event`, đồng thời cập nhật trạng thái **ĐỎ** trên Pact Broker UI!
+4. Xóa annotation để khôi phục.
 
 ---
 
 ### Kịch bản 3 — Phá vỡ Contract của Hệ Thống Ngoài Java (Polyglot: Angular / Mobile)
-> **Tình huống:** Dev Java kiểm tra trong repo backend thấy `order-service` **không hề dùng** field `displayName` của `inventory-service`, tưởng là field thừa nên xóa (hoặc đổi thành `productName`).
+> **Tình huống:** Dev Java thấy `order-service` **không dùng** field `displayName` của `inventory-service`, tưởng field thừa nên đổi tên thành `productName`.
 
-1. Mở `inventory-service/src/main/java/com/demo/inventory/model/InventoryItem.java` và thêm `@com.fasterxml.jackson.annotation.JsonProperty("productName")` lên `displayName` (hoặc đổi tên field):
+1. Mở `inventory-service/src/main/java/com/demo/inventory/model/InventoryItem.java` và thêm annotation lên `displayName`:
    ```java
    @com.fasterxml.jackson.annotation.JsonProperty("productName")
    String displayName,
    ```
-2. Chạy test riêng của Spring Boot `inventory-service`:
+2. Chạy verify riêng Spring Boot `inventory-service`:
    ```bash
-   mvn -pl inventory-service clean test
+   mvn -pl inventory-service clean test -Dpact.provider.version=1.2.0
    ```
 3. **Kết quả:**
    - Contract của `order-service` (Java): **PASSED**!
-   - Contract của `angular-web` (TypeScript/Angular): **FAILED ngay lập tức** — `Expected displayName="Mechanical Keyboard Pro" (String) but was missing`!
-   - **Thông điệp chốt hạ:** Pipeline Java/Spring Boot tự động bảo vệ được Frontend Angular, Mobile App (iOS/Android) và các consumer ngoài Java mà **không cần build hay chạy app Frontend/Mobile** trong CI của backend!
-4. Xóa annotation để khôi phục về trạng thái xanh sạch.
+   - Contract của `angular-web` (TypeScript/Angular qua Kong): **FAILED ngay lập tức** — `Actual map is missing the following keys: displayName`!
+   - Trên Pact Broker UI (`http://localhost:9292`), `order-service` vẫn **XANH** nhưng `angular-web` chuyển **ĐỎ** → chứng minh pipeline Java bảo vệ trực tiếp được team Frontend Angular / Mobile mà không cần build app Frontend/Mobile!
+4. Xóa annotation và chạy lại `./scripts/run-demo.sh` để khôi phục trạng thái xanh sạch.
 
 ---
 
-## Phần 3 (Bonus): Demo Pact Broker UI & `can-i-deploy` bằng Docker
+## Dọn Dẹp Sau Khi Demo
 
-Nếu muốn trình diễn giao diện **Pact Broker Web UI** (biểu đồ Network Graph giữa các service, bảng Verification Matrix và lệnh chặn deploy `can-i-deploy`):
-
-```bash
-# 1. Khởi động Pact Broker + PostgreSQL (chỉ mất vài giây)
-docker compose up -d
-
-# 2. Publish toàn bộ pacts, chạy verify từ Broker, ghi nhận deployment lên 'uat' và test can-i-deploy
-./scripts/demo-pact-broker.sh
-
-# 3. Mở trình duyệt xem Web UI:
-#    http://localhost:9292
-```
-
-Khi demo xong, dọn dẹp container bằng:
 ```bash
 docker compose down -v
 ```

@@ -17,17 +17,8 @@
     <packaging>pom</packaging>
 
     <name>Spring Boot Contract Testing Demo (Pact)</name>
-    <description>Polyglot Consumer-Driven Contract Testing Demo for Spring Boot Microservices (REST + Spring Kafka + Angular/TS + Kong Header)</description>
+    <description>Polyglot Consumer-Driven Contract Testing Demo for Spring Boot Microservices with Pact Broker (REST + Spring Kafka + Angular/TS + Kong Header)</description>
 
-    <!--
-        Topological build order so a single `mvn test` runs the entire local contract flow:
-        1. notification-service (Kafka Message Consumer) -> generates pacts/notification-service-order-service.json
-        2. order-service        (HTTP Consumer + Kafka Message Provider)
-                                                         -> generates pacts/order-service-inventory-service.json
-                                                         -> verifies  pacts/notification-service-order-service.json
-        3. inventory-service    (HTTP Provider)          -> verifies  pacts/order-service-inventory-service.json
-                                                         -> verifies  pacts/angular-web-inventory-service.json (Polyglot!)
-    -->
     <modules>
         <module>notification-service</module>
         <module>order-service</module>
@@ -37,9 +28,11 @@
     <properties>
         <java.version>21</java.version>
         <pact.version>4.6.16</pact.version>
+        <!-- Staging directory where consumers output Pact JSON before publishing to Pact Broker -->
         <pact.rootDir>${maven.multiModuleProjectDirectory}/pacts</pact.rootDir>
-        <pactbroker.url/>
-        <pact.verifier.publishResults>false</pact.verifier.publishResults>
+        <!-- Default local Docker Pact Broker (override via -Dpactbroker.url=... on CI) -->
+        <pactbroker.url>http://localhost:9292</pactbroker.url>
+        <pact.verifier.publishResults>true</pact.verifier.publishResults>
         <pact.provider.version>${project.version}</pact.provider.version>
         <pact.provider.branch>main</pact.provider.branch>
     </properties>
@@ -95,18 +88,4 @@
             </plugins>
         </pluginManagement>
     </build>
-
-    <profiles>
-        <!--
-            Optional profile for verifying against local Docker Pact Broker UI (docker compose up -d):
-            mvn test -Ppact-broker
-        -->
-        <profile>
-            <id>pact-broker</id>
-            <properties>
-                <pactbroker.url>http://localhost:9292</pactbroker.url>
-                <pact.verifier.publishResults>true</pact.verifier.publishResults>
-            </properties>
-        </profile>
-    </profiles>
 </project>

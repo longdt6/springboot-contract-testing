@@ -2,6 +2,9 @@
 target/
 *.log
 
+# Temporary consumer-generated Pact JSON (published to Pact Broker)
+pacts/*.json
+
 # Node / Angular Consumer
 angular-consumer/node_modules/
 angular-consumer/logs/
