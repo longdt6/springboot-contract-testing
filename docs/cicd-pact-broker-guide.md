@@ -1,20 +1,21 @@
-# Hướng Dẫn Tích Hợp CI/CD Với Pact Broker (Áp Dụng Cho Mọi Service)
+# CI/CD Integration Guide with Pact Broker (Applicable to All Services)
 
-Tài liệu này chuẩn hoá quy trình tích hợp **CI/CD ↔ Pact Broker** áp dụng chung cho **toàn bộ service** trong hệ thống microservices — bất kể ngôn ngữ (Java/Spring Boot, Angular/TypeScript, Mobile iOS/Android, Go, .NET...) hay giao thức (REST API, Kafka/Event Messaging).
+This document standardizes the **CI/CD ↔ Pact Broker** integration workflow across **all services** in a microservices architecture — regardless of tech stack (Java/Spring Boot, Angular/TypeScript, Mobile iOS/Android, Go, .NET, etc.) or protocol (REST API, Kafka/Event Messaging).
 
 ---
 
-## 1. Sơ Đồ Luồng CI/CD Tổng Thể (Cho Mọi Service)
+## 1. End-to-End CI/CD Flow (All Services)
+
 ```mermaid
 flowchart TD
     Trigger["Push code / Merge PR"] --> CIStart
 
     subgraph CI["CI Stage (Build & Test)"]
-        CIStart["Xác định vai trò Service"]
-        Step1A["1A. Nếu là Consumer<br/>Chạy Consumer Pact Test &amp; Publish .json"]
-        Step1B["1B. Nếu là Provider<br/>Pull Pacts, Verify &amp; Push PASS/FAIL"]
+        CIStart["Identify Service Role"]
+        Step1A["1A. If Consumer<br/>Run Consumer Pact Test &amp; Publish .json"]
+        Step1B["1B. If Provider<br/>Pull Pacts, Verify &amp; Push PASS/FAIL"]
         BuildImg["Build Artifact / Docker Image<br/>(tag = GIT_SHA)"]
-        FailCI["Dừng CI / Chặn Merge"]
+        FailCI["Fail CI / Block Merge"]
 
         CIStart --> Step1A
         CIStart --> Step1B
@@ -34,49 +35,49 @@ flowchart TD
 
     subgraph CD["CD Stage (Deploy dev / uat / prod)"]
         Step2{"2. Pre-deploy Gate<br/>can-i-deploy --to-environment env"}
-        Deploy["Deploy (K8s / Helm / CDN)<br/>hoặc Release Mobile App"]
-        Step3["3. Post-deploy<br/>record-deployment (Web/BE)<br/>hoặc record-release (Mobile)"]
-        BlockCD["Chặn Deploy"]
+        Deploy["Deploy (K8s / Helm / CDN)<br/>or Release Mobile App"]
+        Step3["3. Post-deploy<br/>record-deployment (Web/BE)<br/>or record-release (Mobile)"]
+        BlockCD["Block Deployment"]
 
         Step2 -- "YES (exit 0)" --> Deploy
         Step2 -- "NO (exit 1)" --> BlockCD
         Deploy --> Step3
     end
 
-    Step2 -- "2. Hỏi Matrix cho env" --> Broker
-    Step3 -- "3. Cập nhật version đang chạy<br/>trên dev / uat / prod" --> Broker
+    Step2 -- "2. Query Matrix for env" --> Broker
+    Step3 -- "3. Record live version<br/>in dev / uat / prod" --> Broker
 
-    Broker -. "4. (Tuỳ chọn) Webhook khi<br/>Consumer đổi contract" .-> Step1B
+    Broker -. "4. (Optional) Webhook when<br/>Consumer updates contract" .-> Step1B
 ```
 
 ---
 
-## 2. Phân Loại Vai Trò Service & Các Bước Áp Dụng
+## 2. Service Roles & Applicable Steps
 
-Mọi service trong hệ thống đều rơi vào 1 trong 3 nhóm sau (xem ví dụ trực tiếp trong repo này):
+Every service in the system falls into one of three archetypes (with examples from this repository):
 
-| Nhóm Service | Ví dụ trong hệ thống | Bước 1A: Consumer Publish | Bước 1B: Provider Verify | Bước 2: `can-i-deploy` | Bước 3: Post-deploy |
+| Service Archetype | Examples in This System | Step 1A: Consumer Publish | Step 1B: Provider Verify | Step 2: `can-i-deploy` | Step 3: Post-deploy |
 |---|---|:---:|:---:|:---:|:---:|
-| **Consumer thuần** | `angular-web`, `notification-service`, Mobile App | **Có** | Không | **Có** | `record-deployment` *(Web/BE)* hoặc `record-release` *(Mobile)* |
-| **Provider thuần** | `inventory-service` | Không | **Có** | **Có** | `record-deployment` |
-| **Hybrid (Cả 2)** | `order-service` *(gọi REST `inventory-service` & phát Kafka event cho `notification-service`)* | **Có** | **Có** | **Có** | `record-deployment` |
+| **Pure Consumer** | `angular-web`, `notification-service`, Mobile App | **Yes** | No | **Yes** | `record-deployment` *(Web/BE)* or `record-release` *(Mobile)* |
+| **Pure Provider** | `inventory-service` | No | **Yes** | **Yes** | `record-deployment` |
+| **Hybrid (Both)** | `order-service` *(calls `inventory-service` via REST & publishes Kafka events to `notification-service`)* | **Yes** | **Yes** | **Yes** | `record-deployment` |
 
-> **Điểm chung quan trọng:** Dù là Consumer, Provider hay Hybrid, **CD Stage (Bước 2 & Bước 3) giống hệt nhau 100%** — chỉ thay tên `--pacticipant="$SERVICE_NAME"`.
+> **Key takeaway:** Whether a service is a Consumer, Provider, or Hybrid, the **CD Stage (Steps 2 & 3) is 100% identical** — only `--pacticipant="$SERVICE_NAME"` changes.
 
 ---
 
-## 3. Chi Tiết Từng Bước (Kèm Ví Dụ Thực Tế)
+## 3. Step-by-Step Guide (With Repository Examples)
 
-### Bước 1A: CI — Consumer Test & Publish Contract *(dành cho Consumer / Hybrid)*
+### Step 1A: CI — Consumer Test & Publish Contract *(Consumers & Hybrid Services)*
 
-Chạy Consumer Pact Test (dùng Mock Server / Message Pact, không cần dựng service thật) để sinh file contract `.json`, sau đó đẩy lên Pact Broker gắn với `$GIT_SHA` và `$GIT_BRANCH`.
+Run Consumer Pact Tests (against a local Mock Server or Message Pact — no live provider required) to generate contract `.json` files, then publish them to the Pact Broker tagged with `$GIT_SHA` and `$GIT_BRANCH`.
 
-**Ví dụ — Spring Boot Consumer** (`order-service` hoặc `notification-service`):
+**Example — Spring Boot Consumer** (`order-service` or `notification-service`):
 ```bash
-# 1. Chạy Consumer Pact Test sinh file JSON vào target/pacts/
+# 1. Run Consumer Pact Test to generate JSON files in target/pacts/
 mvn -pl order-service test -Dtest=InventoryConsumerPactTest
 
-# 2. Publish file Pact JSON lên Pact Broker
+# 2. Publish Pact JSON files to Pact Broker
 pact-broker publish order-service/target/pacts \
   --consumer-app-version="$GIT_SHA" \
   --branch="$GIT_BRANCH" \
@@ -85,12 +86,12 @@ pact-broker publish order-service/target/pacts \
   --broker-password="$PACT_RW_PASS"
 ```
 
-**Ví dụ — Frontend / Non-Java Consumer** (`angular-web`):
+**Example — Frontend / Non-Java Consumer** (`angular-web`):
 ```bash
-# 1. Chạy Jest + Pact JS sinh file JSON
+# 1. Run Jest + Pact JS to generate the JSON contract
 (cd angular-consumer && npm test)
 
-# 2. Publish lên Pact Broker
+# 2. Publish to Pact Broker
 pact-broker publish pacts/angular-web-inventory-service.json \
   --consumer-app-version="$GIT_SHA" \
   --branch="$GIT_BRANCH" \
@@ -99,15 +100,15 @@ pact-broker publish pacts/angular-web-inventory-service.json \
   --broker-password="$PACT_RW_PASS"
 ```
 
-*(Nếu CI runner không cài sẵn `pact-broker`, có thể chạy qua Docker `docker run --rm -v "$PWD/pacts:/pacts:ro" pactfoundation/pact-cli:latest publish ...` hoặc `npx -y -p @pact-foundation/pact-cli pact-broker publish ...`.)*
+*(If the CI runner does not have `pact-broker` preinstalled, run it via Docker `docker run --rm -v "$PWD/pacts:/pacts:ro" pactfoundation/pact-cli:latest publish ...` or `npx -y -p @pact-foundation/pact-cli pact-broker publish ...`.)*
 
 ---
 
-### Bước 1B: CI — Provider Pull Contract, Verify & Publish Kết Quả *(dành cho Provider / Hybrid)*
+### Step 1B: CI — Provider Pull Contracts, Verify & Publish Results *(Providers & Hybrid Services)*
 
-Chạy Provider Verification Test: kéo toàn bộ contract của các consumer đang phụ thuộc vào service này từ Broker, chạy verify vào code thật của Provider, rồi đẩy kết quả `PASS`/`FAIL` ngược lại Broker.
+Run Provider Verification Tests: pull all relevant consumer contracts from the Broker, replay them against the real provider code, and publish the `PASS`/`FAIL` verification results back to the Broker.
 
-**Ví dụ — Spring Boot HTTP Provider** ([InventoryProviderPactTest.java](../inventory-service/src/test/java/com/demo/inventory/contract/InventoryProviderPactTest.java)):
+**Example — Spring Boot HTTP Provider** ([InventoryProviderPactTest.java](../inventory-service/src/test/java/com/demo/inventory/contract/InventoryProviderPactTest.java)):
 ```bash
 mvn -pl inventory-service test \
   -Dtest=InventoryProviderPactTest \
@@ -119,7 +120,7 @@ mvn -pl inventory-service test \
   -Dpact.verifier.publishResults=true
 ```
 
-**Ví dụ — Spring Boot Kafka Event Provider** ([OrderEventProviderPactTest.java](../order-service/src/test/java/com/demo/order/contract/OrderEventProviderPactTest.java)):
+**Example — Spring Boot Kafka Event Provider** ([OrderEventProviderPactTest.java](../order-service/src/test/java/com/demo/order/contract/OrderEventProviderPactTest.java)):
 ```bash
 mvn -pl order-service test \
   -Dtest=OrderEventProviderPactTest \
@@ -131,15 +132,15 @@ mvn -pl order-service test \
   -Dpact.verifier.publishResults=true
 ```
 
-> **Lưu ý trên PR / Feature branch:**
-> - Nếu chỉ muốn kiểm thử thử nghiệm trên PR mà chưa muốn ghi lịch sử lên Broker, đặt `-Dpact.verifier.publishResults=false`.
-> - Khi merge vào `main` (hoặc release branch), **bắt buộc** bật `publishResults=true` để Bước 2 (`can-i-deploy`) có dữ liệu đối chiếu trên Matrix.
+> **PR / Feature branch note:**
+> - To validate a PR locally or in CI without recording verification history in the Broker, set `-Dpact.verifier.publishResults=false`.
+> - On `main` (or release branches), `publishResults=true` **must** be enabled so Step 2 (`can-i-deploy`) has verification data in the Matrix.
 
 ---
 
-### Bước 2: CD (Pre-deploy) — Cổng Kiểm Tra `can-i-deploy` *(Mọi Service)*
+### Step 2: CD (Pre-deploy) — `can-i-deploy` Safety Gate *(All Services)*
 
-Chạy **ngay trước** bước deploy (`helm upgrade`, `kubectl apply`, deploy CDN, hoặc submit Mobile App) lên môi trường đích (`dev`, `uat`, `prod`):
+Run **immediately before** deploying (`helm upgrade`, `kubectl apply`, CDN deploy, or Mobile App release) to the target environment (`dev`, `uat`, `prod`):
 
 ```bash
 pact-broker can-i-deploy \
@@ -151,24 +152,24 @@ pact-broker can-i-deploy \
   --broker-password="$PACT_RW_PASS"
 ```
 
-*Ví dụ cụ thể:* `--pacticipant="inventory-service"` (hoặc `"order-service"`, `"angular-web"`) và `--to-environment="uat"`.
+*Example:* `--pacticipant="inventory-service"` (or `"order-service"`, `"angular-web"`) with `--to-environment="uat"`.
 
-**Điều gì diễn ra:**
-- Broker kiểm tra **Verification Matrix** trên `$TARGET_ENV`:
-  - Nếu `$SERVICE_NAME` là **Provider**: version `$GIT_SHA` đã verify **PASS** với tất cả consumer đang sống trên `$TARGET_ENV` chưa?
-  - Nếu `$SERVICE_NAME` là **Consumer**: contract của version `$GIT_SHA` đã được Provider đang sống trên `$TARGET_ENV` verify **PASS** chưa?
-  - Nếu `$SERVICE_NAME` là **Hybrid**: kiểm tra đồng thời **cả 2 chiều**!
-- **`Computer says yes` (`exit 0`)** → cho phép tiếp tục deploy.
-- **`Computer says no` (`exit 1`)** → dừng pipeline CD, chặn deploy lỗi tương thích.
+**What happens:**
+- The Broker evaluates the **Verification Matrix** for `$TARGET_ENV`:
+  - If `$SERVICE_NAME` is a **Provider**: has `$GIT_SHA` verified **PASS** against every consumer version currently live in `$TARGET_ENV`?
+  - If `$SERVICE_NAME` is a **Consumer**: has the contract for `$GIT_SHA` been verified **PASS** by the provider version currently live in `$TARGET_ENV`?
+  - If `$SERVICE_NAME` is **Hybrid**: checks **both directions** simultaneously.
+- **`Computer says yes` (`exit 0`)** → proceed with deployment.
+- **`Computer says no` (`exit 1`)** → halt the CD pipeline and block the incompatible deployment.
 
 ---
 
-### Bước 3: CD (Post-deploy) — Ghi Nhận Phiên Bản Đang Chạy *(Mọi Service)*
+### Step 3: CD (Post-deploy) — Record Live Version *(All Services)*
 
-Chạy **ngay sau khi** deploy / release thành công lên môi trường đích. Có 2 lệnh tuỳ theo đặc thù triển khai của service:
+Run **immediately after** a successful deployment or release to the target environment. Choose the command that matches the service's deployment model:
 
-#### 3a. Backend Microservices & Web App (`record-deployment`)
-Mỗi môi trường chỉ có **1 phiên bản duy nhất** đang chạy (deploy bản mới sẽ tự động thay thế bản cũ):
+#### 3a. Backend Microservices & Web Apps (`record-deployment`)
+Only **one active version** runs in each environment at a time (deploying a new version automatically replaces the previous one):
 
 ```bash
 pact-broker record-deployment \
@@ -180,11 +181,11 @@ pact-broker record-deployment \
   --broker-password="$PACT_RW_PASS"
 ```
 
-#### 3b. Mobile App / Public SDK (`record-release` & `record-support-ended`)
-Nhiều phiên bản (`1.2.0`, `1.3.0`, `1.4.0`...) cùng sống song song trên máy người dùng:
+#### 3b. Mobile Apps / Public SDKs (`record-release` & `record-support-ended`)
+Multiple versions (`1.2.0`, `1.3.0`, `1.4.0`, etc.) remain active concurrently on user devices:
 
 ```bash
-# Khi phát hành bản Mobile mới lên store (giữ nguyên các bản cũ đang supported)
+# When releasing a new Mobile App version to the store (keeps older supported versions active)
 pact-broker record-release \
   --pacticipant="mobile-app" \
   --version="1.4.0" \
@@ -193,7 +194,7 @@ pact-broker record-release \
   --broker-username="$PACT_RW_USER" \
   --broker-password="$PACT_RW_PASS"
 
-# Khi thực hiện Force Update (ngừng hỗ trợ bản cũ 1.2.0) để Backend không phải verify nữa
+# When enforcing a Force Update (retire version 1.2.0 so backends no longer need to verify it)
 pact-broker record-support-ended \
   --pacticipant="mobile-app" \
   --version="1.2.0" \
@@ -205,22 +206,22 @@ pact-broker record-support-ended \
 
 ---
 
-### Bước 4 (Tuỳ chọn nâng cao): Webhook Trigger Provider Verification
+### Step 4 (Optional Advanced): Webhook-Triggered Provider Verification
 
-Khi bất kỳ Consumer nào (`angular-web`, `order-service`, Mobile...) thay đổi contract và publish lên Broker, Provider có thể chưa có commit mới để CI tự chạy lại Bước 1B. Để rút ngắn thời gian phản hồi:
-- Cấu hình **Webhook** trên Pact Broker cho sự kiện `contract_requiring_verification_published`.
-- Broker tự động gọi API của GitLab CI / GitHub Actions / Jenkins kích hoạt **riêng job Bước 1B** của Provider tương ứng (chỉ chạy verify với `$PACT_URL` từ Webhook, mất ~10–20 giây, **không** build Docker image và **không** deploy).
-- Ngay sau đó kết quả xuất hiện trên Matrix để Consumer chạy `can-i-deploy` thành công.
+When a Consumer (`angular-web`, `order-service`, Mobile, etc.) updates and publishes a contract, the Provider may have no new commits to trigger Step 1B automatically. To shorten feedback loops:
+- Configure a **Webhook** in the Pact Broker for the `contract_requiring_verification_published` event.
+- The Broker calls the GitLab CI / GitHub Actions / Jenkins API to trigger **only the Step 1B verification job** on the target Provider repository (verifying the specific `$PACT_URL` passed by the webhook in ~10–20 seconds — **without** building a Docker image or deploying).
+- Results appear immediately in the Matrix so the Consumer's `can-i-deploy` check can proceed.
 
 ---
 
-## 4. Quy Ước Version, Biến Môi Trường & Bảo Mật CI/CD
+## 4. Versioning, Environment Variables & CI/CD Security Conventions
 
-| Biến | Nguồn | Quy ước & Bảo mật |
+| Variable | Source | Convention & Security |
 |---|---|---|
-| `SERVICE_NAME` | Repo / Pipeline config | Tên `pacticipant` thống nhất giữa code test & Pact Broker (VD: `inventory-service`, `order-service`, `angular-web`) |
-| `GIT_SHA` | CI built-in (`$CI_COMMIT_SHA` / `$GITHUB_SHA`) | Dùng làm `--version` khớp 1-1 với Docker image tag (Mobile có thể dùng SemVer + build number như `1.4.0+120`) |
-| `GIT_BRANCH` | CI built-in (`$CI_COMMIT_REF_NAME` / `$GITHUB_REF_NAME`) | Gắn nhánh Git cho contract và kết quả verification |
-| `TARGET_ENV` | CD stage (`dev`, `uat`, `prod`) | Khai báo thống nhất 1 lần trong Pact Broker cho toàn hệ thống |
-| `PACT_BROKER_URL` | CI Variable | URL HTTPS nội bộ của Pact Broker (đặt trong Private VPC / VPN, tắt `ALLOW_PUBLIC_READ`) |
-| `PACT_RW_USER` / `PACT_RW_PASS` | CI Secret (masked) | Tài khoản **Read-Write** chỉ cấp cho CI/CD; dev local chỉ dùng tài khoản **Read-Only** |
+| `SERVICE_NAME` | Repo / Pipeline config | Consistent `pacticipant` name shared across test code and Pact Broker (e.g., `inventory-service`, `order-service`, `angular-web`) |
+| `GIT_SHA` | CI built-in (`$CI_COMMIT_SHA` / `$GITHUB_SHA`) | Unique `--version` matching the Docker image tag 1-to-1 (Mobile apps may use SemVer + build number, e.g., `1.4.0+120`) |
+| `GIT_BRANCH` | CI built-in (`$CI_COMMIT_REF_NAME` / `$GITHUB_REF_NAME`) | Associates contracts and verification results with their Git branch |
+| `TARGET_ENV` | CD stage (`dev`, `uat`, `prod`) | Standard environment names registered once in the Pact Broker across the entire system |
+| `PACT_BROKER_URL` | CI Variable | Internal HTTPS URL of the Pact Broker (hosted in a Private VPC / VPN with `ALLOW_PUBLIC_READ=false`) |
+| `PACT_RW_USER` / `PACT_RW_PASS` | CI Secret (masked) | **Read-Write** credentials scoped strictly to CI/CD pipelines; local developers should use **Read-Only** credentials only |
