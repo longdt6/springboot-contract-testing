@@ -7,7 +7,9 @@ Bản demo hoàn chỉnh về **Consumer-Driven Contract Testing (CDCT)** với 
 - **Polyglot Consumer chạy thật (Angular / TypeScript + Kong Header)**: `angular-consumer` dùng `@pact-foundation/pact` + Jest gửi header `X-Consumer-Id` (mô phỏng Kong Gateway), publish Pact JSON lên Pact Broker và được Spring Boot `inventory-service` tự động verify.
 - **Pact Broker Web UI & CI/CD Gate**: Chạy trực tiếp với **Pact Broker OSS** (`http://localhost:9292`) trên Docker, hiển thị Network Graph, Verification Matrix xanh/đỏ theo thời gian thực và chặn deploy bằng `can-i-deploy`.
 
-> **Tài liệu kiến trúc & vận hành Non-Prod/Enterprise** (so sánh Pact Broker OSS vs PactFlow, mô hình 1 Pact Broker đa môi trường trên AWS/EKS, Kong Gateway patterns, Expand-Contract pattern, `@WebMvcTest` vs Component Testing): xem [docs/pact-broker-deployment-guide.md](docs/pact-broker-deployment-guide.md).
+> **Tài liệu kiến trúc & vận hành:**
+> - Kiến trúc Non-Prod/Enterprise (OSS vs PactFlow, 1 Pact Broker đa môi trường, Kong Gateway, Expand-Contract, `@WebMvcTest` vs Component Testing): [docs/pact-broker-deployment-guide.md](docs/pact-broker-deployment-guide.md).
+> - Luồng tích hợp CI/CD tổng thể cho mọi service (sơ đồ Consumer / Provider / Hybrid + lệnh `publish`, `verify`, `can-i-deploy`, `record-deployment` / `record-release`, Webhook): [docs/cicd-pact-broker-guide.md](docs/cicd-pact-broker-guide.md).
 
 ---
 
